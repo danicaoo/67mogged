@@ -429,3 +429,24 @@
     }
 
 }
+
+.ege-results {
+    scroll-margin-top: 90px;
+}
+
+.ege-results h4 {
+    margin: 10px 0 8px;
+    font-size: 18px;
+    line-height: 1.25;
+}
+
+.ege-results .grid + h3 {
+    margin-top: 28px;
+}
+
+#ege-form .btn:disabled {
+    opacity: .65;
+    cursor: wait;
+    transform: none;
+    box-shadow: none;
+}

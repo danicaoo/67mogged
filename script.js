@@ -134,6 +134,56 @@ document.addEventListener('DOMContentLoaded', () => {
         const achievements = egeForm.querySelector('#achievements');
 
         const city = egeForm.querySelector('#city');
+        const results = document.querySelector('#ege-results');
+        const resultsStatus = document.querySelector('#ege-results-status');
+        const resultsGroups = document.querySelector('#ege-results-groups');
+        const submitButton = egeForm.querySelector('[type="submit"]');
+        const resetButton = egeForm.querySelector('[type="reset"]');
+        let lastSavedResult;
+
+        const postJson = async (url, payload) => {
+            const response = await fetch(url, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(payload)
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+            return data;
+        };
+
+        const renderDirections = (title, directions) => {
+            if (!directions.length) return;
+
+            const heading = document.createElement('h3');
+            heading.textContent = title;
+            const cards = document.createElement('div');
+            cards.className = 'grid';
+
+            directions.forEach(direction => {
+                const card = document.createElement('article');
+                card.className = 'card';
+                const code = document.createElement('span');
+                code.className = 'tag';
+                code.textContent = `${direction.code} · ${direction.level}`;
+                const name = document.createElement('h4');
+                name.textContent = direction.direction;
+                const details = document.createElement('p');
+                const universities = [...new Set(direction.programs.map(program => program.university))];
+                details.textContent = `${universities.join(', ')} · Проходной балл от ${direction.min_passing_score}`;
+                card.append(code, name, details);
+
+                if (direction.best_margin < 0) {
+                    const gap = document.createElement('p');
+                    gap.textContent = `Не хватает баллов: ${-direction.best_margin}`;
+                    card.append(gap);
+                }
+
+                cards.append(card);
+            });
+
+            resultsGroups.append(heading, cards);
+        };
 
 
         // Подсчёт выбранных предметов
@@ -247,6 +297,9 @@ document.addEventListener('DOMContentLoaded', () => {
         // ОЧИСТКА ФОРМЫ
 
         egeForm.addEventListener('reset', () => {
+            results.hidden = true;
+            resultsStatus.textContent = '';
+            resultsGroups.replaceChildren();
 
             setTimeout(() => {
 
@@ -273,9 +326,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // ПРОВЕРКА И ОТПРАВКА ФОРМЫ
 
-        egeForm.addEventListener('submit', e => {
-
+        egeForm.addEventListener('submit', async e => {
             e.preventDefault();
+            if (submitButton.disabled) return;
 
 
             // 1. ПРОВЕРКА РУССКОГО ЯЗЫКА
@@ -420,42 +473,60 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
 
-            // 7. УСПЕШНАЯ ПРОВЕРКА
-
-            showToast(
-                'Результаты заполнены!'
-            );
-
-            console.log('Результаты ЕГЭ:', {
-
+            const scores = {
                 russian: rusValue,
-
-                mathematics: {
-                    type: mathType.value,
-                    score: mathValue
-                },
-
-                electives: checks
+                math_type: mathType.value,
+                math_score: mathValue,
+                electives: Object.fromEntries(checks
                     .filter(check => check.checked)
-                    .map(check => ({
+                    .map(check => [
+                        check.nextElementSibling.textContent.trim(),
+                        Number(check.closest('.subject').querySelector('.score').value)
+                    ]))
+            };
+            const selectedCity = city.value;
+            const extraPoints = Number(achievements.value);
+            const scoresKey = JSON.stringify(scores);
 
-                        subject: check.nextElementSibling.textContent,
+            submitButton.disabled = true;
+            resetButton.disabled = true;
+            results.hidden = false;
+            resultsGroups.replaceChildren();
+            resultsStatus.textContent = 'Сохраняем результаты и подбираем направления…';
+            results.scrollIntoView({block: 'start'});
 
-                        score: Number(
-                            check.closest('.subject')
-                                .querySelector('.score').value
-                        )
+            try {
+                if (lastSavedResult?.scoresKey !== scoresKey) {
+                    const saved = await postJson('/api/ege-results', scores);
+                    lastSavedResult = {scoresKey, id: saved.id};
+                }
 
-                    })),
+                const query = new URLSearchParams({city: selectedCity});
+                const selection = await postJson(`/api/recommendations?${query}`, {
+                    id: lastSavedResult.id,
+                    achievements: extraPoints
+                });
+                if (selection.message) {
+                    resultsStatus.textContent = selection.message;
+                    return;
+                }
 
-                individualAchievements:
-                    achievements.value === ''
-                        ? 0
-                        : Number(achievements.value),
-
-                city: city.value
-
-            });
+                const {directions, reach, total, note} = selection;
+                const summary = `Город — ${selectedCity}. Баллы для подбора — ${total}.`;
+                resultsStatus.textContent = directions.length || reach.length
+                    ? `${summary} ${note}`
+                    : `${summary} В базе нет подходящих направлений для этого города.`;
+                renderDirections('Хватает баллов по прошлогодним итогам', directions);
+                renderDirections('Близко к проходному баллу', reach);
+            } catch (error) {
+                resultsStatus.textContent = lastSavedResult?.scoresKey === scoresKey
+                    ? 'Результаты сохранены. Не удалось загрузить подборку. Попробуй ещё раз.'
+                    : 'Не удалось сохранить результаты. Проверь, что сайт открыт через Flask, и попробуй ещё раз.';
+                console.error('Ошибка подбора направлений:', error);
+            } finally {
+                submitButton.disabled = false;
+                resetButton.disabled = false;
+            }
 
         });
 
