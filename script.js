@@ -487,3 +487,310 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
 });
+
+// ========================================
+// ИИ-ЧАТ ТВОЙУНИВЕР
+// ========================================
+
+document.addEventListener('DOMContentLoaded', () => {
+
+    const openButton = document.querySelector('#ai-chat-open');
+    const closeButton = document.querySelector('#ai-chat-close');
+
+    const overlay = document.querySelector('#ai-chat-overlay');
+
+    const chatForm = document.querySelector('#ai-chat-form');
+    const chatInput = document.querySelector('#ai-chat-input');
+
+    const messages = document.querySelector('#ai-chat-messages');
+    const sendButton = document.querySelector('#ai-chat-send');
+
+    // Если на странице нет чата, прекращаем выполнение
+    if (
+        !openButton ||
+        !closeButton ||
+        !overlay ||
+        !chatForm ||
+        !chatInput ||
+        !messages
+    ) {
+        return;
+    }
+
+
+    // ОТКРЫТИЕ ЧАТА
+
+    function openChat() {
+
+        overlay.classList.add('active');
+        overlay.setAttribute('aria-hidden', 'false');
+
+        document.body.style.overflow = 'hidden';
+
+        setTimeout(() => {
+            chatInput.focus();
+        }, 200);
+
+    }
+
+
+    // ЗАКРЫТИЕ ЧАТА
+
+    function closeChat() {
+
+        overlay.classList.remove('active');
+        overlay.setAttribute('aria-hidden', 'true');
+
+        document.body.style.overflow = '';
+
+        openButton.focus();
+
+    }
+
+
+    openButton.addEventListener('click', openChat);
+
+    closeButton.addEventListener('click', closeChat);
+
+
+    // ЗАКРЫТИЕ ПРИ КЛИКЕ ВНЕ ОКНА
+
+    overlay.addEventListener('click', (event) => {
+
+        if (event.target === overlay) {
+            closeChat();
+        }
+
+    });
+
+
+    // ЗАКРЫТИЕ ПО ESCAPE
+
+    document.addEventListener('keydown', (event) => {
+
+        if (
+            event.key === 'Escape' &&
+            overlay.classList.contains('active')
+        ) {
+            closeChat();
+        }
+
+    });
+
+
+    // ДОБАВЛЕНИЕ СООБЩЕНИЯ
+
+    function addMessage(text, sender) {
+
+        const message = document.createElement('div');
+
+        message.className = `ai-message ${sender}`;
+
+        const bubble = document.createElement('div');
+
+        bubble.className = 'ai-message-bubble';
+
+        // textContent защищает от выполнения HTML-кода
+        message.textContent = '';
+
+        bubble.textContent = text;
+
+        const time = document.createElement('div');
+
+        time.className = 'ai-message-time';
+
+        time.textContent = new Date().toLocaleTimeString(
+            'ru-RU',
+            {
+                hour: '2-digit',
+                minute: '2-digit'
+            }
+        );
+
+        message.appendChild(bubble);
+        message.appendChild(time);
+
+        messages.appendChild(message);
+
+        messages.scrollTop = messages.scrollHeight;
+
+    }
+
+
+    // ИНДИКАТОР НАБОРА СООБЩЕНИЯ
+
+    function showTyping() {
+
+        const typing = document.createElement('div');
+
+        typing.className = 'ai-message assistant';
+        typing.id = 'ai-typing';
+
+        typing.innerHTML = `
+            <div class="ai-message-bubble ai-typing">
+                <span></span>
+                <span></span>
+                <span></span>
+            </div>
+        `;
+
+        messages.appendChild(typing);
+
+        messages.scrollTop = messages.scrollHeight;
+
+    }
+
+
+    function hideTyping() {
+
+        const typing = document.querySelector('#ai-typing');
+
+        if (typing) {
+            typing.remove();
+        }
+
+    }
+
+
+    // ПОЛУЧЕНИЕ ОТВЕТА ОТ ИИ
+    // Пока используется демонстрационный режим.
+    // Позже здесь будет подключён настоящий API.
+
+    async function getAgentReply(userMessage) {
+
+        // Имитация ожидания ответа
+        await new Promise(resolve => setTimeout(resolve, 900));
+
+        const question = userMessage.toLowerCase();
+
+        if (
+            question.includes('привет') ||
+            question.includes('здравствуй')
+        ) {
+            return 'Привет! 😊 Рад помочь тебе с поступлением. Расскажи, что тебя интересует?';
+        }
+
+        if (
+            question.includes('егэ') ||
+            question.includes('балл')
+        ) {
+            return 'Я помогу разобраться с баллами ЕГЭ и подбором университетов. Напиши, какие предметы ты сдаёшь и сколько баллов набрал(а).';
+        }
+
+        if (
+            question.includes('университет') ||
+            question.includes('вуз')
+        ) {
+            return 'Давай подберём университет! В каком городе ты хочешь учиться и какое направление тебя интересует?';
+        }
+
+        if (
+            question.includes('поступ') ||
+            question.includes('приём')
+        ) {
+            return 'Я помогу разобраться с поступлением. Можем обсудить проходные баллы, бюджетные места, сроки подачи документов и правила приёма.';
+        }
+
+        if (
+            question.includes('специальност') ||
+            question.includes('направлен')
+        ) {
+            return 'Расскажи, какие предметы тебе нравятся и чем ты хотел(а) бы заниматься в будущем. Я помогу определиться с направлением обучения.';
+        }
+
+        return 'Спасибо за вопрос! Сейчас я работаю в демонстрационном режиме. После подключения ИИ-модели смогу анализировать твои вопросы и давать полноценные персональные ответы.';
+
+    }
+
+
+    // ОТПРАВКА СООБЩЕНИЯ
+
+    chatForm.addEventListener('submit', async (event) => {
+
+        event.preventDefault();
+
+        const userMessage = chatInput.value.trim();
+
+        // Не отправляем пустое сообщение
+        if (!userMessage) {
+            return;
+        }
+
+        // Отображаем сообщение пользователя
+        addMessage(userMessage, 'user');
+
+        // Очищаем поле ввода
+        chatInput.value = '';
+
+        chatInput.style.height = 'auto';
+
+        // Блокируем отправку до получения ответа
+        sendButton.disabled = true;
+
+        // Показываем анимацию набора
+        showTyping();
+
+        try {
+
+            // Получаем ответ помощника
+            const reply = await getAgentReply(userMessage);
+
+            hideTyping();
+
+            // Отображаем ответ
+            addMessage(reply, 'assistant');
+
+        } catch (error) {
+
+            hideTyping();
+
+            addMessage(
+                'Не удалось получить ответ. Попробуй ещё раз.',
+                'assistant'
+            );
+
+            console.error('Ошибка чата:', error);
+
+        } finally {
+
+            sendButton.disabled = false;
+
+            chatInput.focus();
+
+        }
+
+    });
+
+
+    // АВТОМАТИЧЕСКАЯ ВЫСОТА ПОЛЯ ВВОДА
+
+    chatInput.addEventListener('input', () => {
+
+        chatInput.style.height = 'auto';
+
+        chatInput.style.height =
+            Math.min(chatInput.scrollHeight, 110) + 'px';
+
+    });
+
+
+    // ENTER — ОТПРАВИТЬ
+    // SHIFT + ENTER — НОВАЯ СТРОКА
+
+    chatInput.addEventListener('keydown', (event) => {
+
+        if (
+            event.key === 'Enter' &&
+            !event.shiftKey &&
+            !event.isComposing
+        ) {
+
+            event.preventDefault();
+
+            chatForm.requestSubmit();
+
+        }
+
+    });
+
+});
