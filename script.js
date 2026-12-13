@@ -141,6 +141,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const resetButton = egeForm.querySelector('[type="reset"]');
         let lastSavedResult;
 
+        egeForm.addEventListener('input', () => {
+            results.hidden = true;
+        });
+
         const postJson = async (url, payload) => {
             const response = await fetch(url, {
                 method: 'POST',
@@ -152,37 +156,86 @@ document.addEventListener('DOMContentLoaded', () => {
             return data;
         };
 
-        const renderDirections = (title, directions) => {
+        const renderDirections = (group, title, description, directions) => {
+            const counter = document.createElement(directions.length ? 'a' : 'span');
+            counter.className = 'ege-counter';
+            counter.dataset.group = group;
+            counter.textContent = `${title} · ${directions.length}`;
+            const groupId = `ege-${group}`;
+            if (directions.length) counter.href = `#${groupId}`;
+            resultsGroups.querySelector('.ege-counters').append(counter);
             if (!directions.length) return;
 
+            const section = document.createElement('section');
+            section.id = groupId;
+            section.dataset.group = group;
+            section.className = 'ege-group';
             const heading = document.createElement('h3');
             heading.textContent = title;
+            const subtitle = document.createElement('p');
+            subtitle.textContent = description;
             const cards = document.createElement('div');
-            cards.className = 'grid';
+            cards.className = 'grid-2';
 
-            directions.forEach(direction => {
+            const limit = 8;
+            directions.forEach((direction, index) => {
                 const card = document.createElement('article');
                 card.className = 'card';
+                card.hidden = index >= limit;
+                const header = document.createElement('div');
+                header.className = 'ege-card-header';
                 const code = document.createElement('span');
                 code.className = 'tag';
                 code.textContent = `${direction.code} · ${direction.level}`;
+                const margin = document.createElement('span');
+                margin.className = 'tag ege-margin';
+                const delta = direction.best_margin;
+                margin.textContent = delta < 0 ? `Не хватает ${-delta} б.` : `Запас +${delta} б.`;
+                if (delta === 0) margin.textContent = 'Ровно проходной балл';
+                header.append(code, margin);
                 const name = document.createElement('h4');
                 name.textContent = direction.direction;
-                const details = document.createElement('p');
-                const universities = [...new Set(direction.programs.map(program => program.university))];
-                details.textContent = `${universities.join(', ')} · Проходной балл от ${direction.min_passing_score}`;
-                card.append(code, name, details);
+                const stats = document.createElement('p');
+                stats.className = 'ege-card-stats';
+                stats.textContent = `Программ в группе — ${direction.programs.length} · Бюджетных мест — ${direction.budget_places}`;
+                card.append(header, name, stats);
 
-                if (direction.best_margin < 0) {
-                    const gap = document.createElement('p');
-                    gap.textContent = `Не хватает баллов: ${-direction.best_margin}`;
-                    card.append(gap);
-                }
+                direction.programs.forEach(program => {
+                    const details = document.createElement('details');
+                    details.className = 'ege-program';
+                    details.open = direction.programs.length === 1;
+                    const summary = document.createElement('summary');
+                    summary.textContent = `${program.name} · ${program.university} · ${program.form}`;
+                    const subjects = Object.entries(program.counted).map(([subject, score]) =>
+                        `${subject === 'Математика' ? 'Профильная математика' : subject} — ${score}`
+                    );
+                    if (program.achievements) subjects.push(`Достижения — ${program.achievements}`);
+                    const exams = document.createElement('p');
+                    exams.textContent = subjects.join(', ');
+                    const points = document.createElement('p');
+                    points.textContent = `Твоя сумма — ${program.total}. Проходной балл за ${program.year} год — ${program.passing_score}.`;
+                    if (program.margin < 0) points.textContent += ` Не хватает баллов: ${-program.margin}.`;
+                    if (program.margin > 0) points.textContent += ` Запас баллов: ${program.margin}.`;
+                    details.append(summary, exams, points);
+                    card.append(details);
+                });
 
                 cards.append(card);
             });
 
-            resultsGroups.append(heading, cards);
+            section.append(heading, subtitle, cards);
+            if (directions.length > limit) {
+                const more = document.createElement('button');
+                more.type = 'button';
+                more.className = 'btn btn-light';
+                more.textContent = `Показать все (${directions.length})`;
+                more.addEventListener('click', () => {
+                    cards.querySelectorAll('[hidden]').forEach(card => { card.hidden = false; });
+                    more.remove();
+                });
+                section.append(more);
+            }
+            resultsGroups.append(section);
         };
 
 
@@ -511,13 +564,17 @@ document.addEventListener('DOMContentLoaded', () => {
                     return;
                 }
 
-                const {directions, reach, total, note} = selection;
-                const summary = `Город — ${selectedCity}. Баллы для подбора — ${total}.`;
-                resultsStatus.textContent = directions.length || reach.length
-                    ? `${summary} ${note}`
-                    : `${summary} В базе нет подходящих направлений для этого города.`;
-                renderDirections('Хватает баллов по прошлогодним итогам', directions);
-                renderDirections('Близко к проходному баллу', reach);
+                const {directions, reach, note} = selection;
+                resultsStatus.textContent = `${selectedCity}. ${note}`;
+                const counters = document.createElement('div');
+                counters.className = 'ege-counters';
+                resultsGroups.append(counters);
+                renderDirections('pass', 'Проходишь на бюджет',
+                    'Твоя сумма равна проходному баллу прошлых лет или выше. Запас указан по лучшему варианту в группе.',
+                    directions);
+                renderDirections('reach', 'Почти проходишь',
+                    'До проходного балла прошлых лет не хватает от 1 до 15 баллов. В этом году конкурс может измениться.',
+                    reach);
             } catch (error) {
                 resultsStatus.textContent = lastSavedResult?.scoresKey === scoresKey
                     ? 'Результаты сохранены. Не удалось загрузить подборку. Попробуй ещё раз.'

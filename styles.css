@@ -440,8 +440,69 @@
     line-height: 1.25;
 }
 
-.ege-results .grid + h3 {
-    margin-top: 28px;
+.ege-counters, .ege-card-header {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.ege-card-header {
+    justify-content: space-between;
+}
+
+.ege-counter {
+    border-radius: 14px;
+    padding: 12px 18px;
+    font-weight: 700;
+}
+
+a.ege-counter:hover {
+    text-decoration: underline;
+}
+
+.ege-counter[data-group="pass"], [data-group="pass"] .ege-margin {
+    background: #d9f3df;
+    color: #155d39;
+}
+
+.ege-counter[data-group="reach"], [data-group="reach"] .ege-margin {
+    background: #ffe2af;
+    color: #804007;
+}
+
+.ege-group {
+    margin-top: 32px;
+    scroll-margin-top: 100px;
+}
+
+.ege-group h3 {
+    margin: 0;
+    font-size: 23px;
+}
+
+.ege-group > p, .ege-group .ege-card-stats {
+    margin: 4px 0 16px;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.ege-group > button {
+    margin-top: 16px;
+}
+
+.ege-program {
+    border-top: 1px solid var(--line);
+    padding: 10px 0;
+    font-size: 14px;
+}
+
+.ege-program summary {
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.ege-program p {
+    margin-top: 8px;
 }
 
 #ege-form .btn:disabled {

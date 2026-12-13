@@ -6,7 +6,8 @@ import sqlite3
 from pathlib import Path
 from typing import Iterable
 
-from parsers.base import ParsedProgram, UniversityInfo
+from parsers.base import ExamRequirement, ParsedProgram, UniversityInfo
+from parsers.mirea import mirea_exams
 
 BASE_DIR = Path(__file__).resolve().parent
 SCHEMA_PATH = BASE_DIR / "schema.sql"
@@ -28,7 +29,19 @@ def connect(db_path: str | Path | None = None) -> sqlite3.Connection:
 
 def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
-    conn.commit()
+    # Базы, загруженные старым парсером, содержат программы без вступительных испытаний.
+    with conn:
+        rows = conn.execute("""
+            SELECT p.id, p.code, p.city, p.name
+            FROM programs p JOIN universities u ON u.id = p.university_id
+            WHERE u.slug = 'mirea' AND NOT EXISTS (
+                SELECT 1 FROM exam_requirements e WHERE e.program_id = p.id
+            )
+        """).fetchall()
+        for row in rows:
+            exams = mirea_exams(row["code"], row["city"], row["name"])
+            if exams:
+                _insert_exams(conn, row["id"], exams)
 
 
 # ---------- сохранение данных парсера ----------
@@ -115,15 +128,17 @@ def upsert_stats(conn, program_id: int, p: ParsedProgram) -> None:
     )
 
 
+def _insert_exams(conn, program_id: int, exams: list[ExamRequirement]) -> None:
+    conn.executemany(
+        "INSERT OR IGNORE INTO exam_requirements (program_id, subject, min_score, choice_group) VALUES (?, ?, ?, ?)",
+        [(program_id, e.subject, e.min_score, e.choice_group) for e in exams],
+    )
+
+
 def replace_exams(conn, program_id: int, p: ParsedProgram) -> None:
-    if not p.exams:
-        return
-    conn.execute("DELETE FROM exam_requirements WHERE program_id = ?", (program_id,))
-    for e in p.exams:
-        conn.execute(
-            "INSERT OR REPLACE INTO exam_requirements (program_id, subject, min_score, choice_group) VALUES (?, ?, ?, ?)",
-            (program_id, e.subject, e.min_score, e.choice_group),
-        )
+    if p.exams:
+        conn.execute("DELETE FROM exam_requirements WHERE program_id = ?", (program_id,))
+        _insert_exams(conn, program_id, p.exams)
 
 
 def save_parsed(conn: sqlite3.Connection, info: UniversityInfo, programs: Iterable[ParsedProgram]) -> int:

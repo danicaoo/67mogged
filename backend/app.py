@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
+from collections import defaultdict
 from pathlib import Path
 
 from flask import Flask, abort, g, jsonify, request, send_from_directory
@@ -216,7 +217,7 @@ def create_app(db_path: str | None = None) -> Flask:
 
     @app.post("/api/recommendations")
     def recommendations():
-        """Подбор программ по баллам: сумма трёх ЕГЭ сравнивается с проходным баллом прошлого года."""
+        """Для каждой программы учитываем только допустимый комплект экзаменов."""
         body = request.get_json(silent=True) or {}
         if body.get("id"):
             row = get_conn().execute("SELECT * FROM ege_results WHERE public_id = ?", (body["id"],)).fetchone()
@@ -226,44 +227,63 @@ def create_app(db_path: str | None = None) -> Flask:
                         math_score=row["math_score"], electives=json.loads(row["electives"]))
         else:
             data = _validate_ege(body)
-        if data["math_type"] == "basic":
-            return jsonify(total=None, programs=[], message=(
-                "Базовая математика не засчитывается при поступлении в вуз — "
-                "подбор возможен только по направлениям без математики (пока таких данных нет)."))
-
-        best_subject, best_elective = max(data["electives"].items(), key=lambda kv: kv[1], default=(None, 0))
+        scores = {"Русский язык": data["russian"], **data["electives"]}
+        if data["math_type"] == "profile":
+            scores["Математика"] = data["math_score"]
         achievements = _score(body.get("achievements", 0), 0, 10, "Индивидуальные достижения")
-        total = data["russian"] + data["math_score"] + best_elective + achievements
-        reach_gap = _int_arg("reach", 15)  # «почти проходишь»: не хватает до N баллов
+        reach_gap = max(0, _int_arg("reach", 15))
         a = request.args
         sql = f"""SELECT {PROGRAM_COLUMNS}
                   FROM programs p JOIN universities u ON u.id = p.university_id
                   LEFT JOIN institutes i ON i.id = p.institute_id
                   {LATEST_STATS_SQL}
-                  WHERE s.passing_score > 0 AND s.budget_places > 0 AND s.passing_score <= ?
+                  WHERE s.passing_score > 0 AND s.budget_places > 0
                     AND p.level IN ('Бакалавриат', 'Специалитет')"""
-        params: list = [total + reach_gap]
+        params: list = []
         for key, col in (("city", "p.city"), ("form", "p.form"), ("university", "u.slug")):
             if a.get(key):
                 sql += f" AND {col} = ?"; params.append(a[key])
-        rows = get_conn().execute(sql + " ORDER BY s.passing_score DESC", params).fetchall()
+        conn = get_conn()
+        rows = conn.execute(sql + " ORDER BY s.passing_score DESC", params).fetchall()
+        requirements = defaultdict(list)
+        for exam in conn.execute("SELECT program_id, subject, min_score, choice_group FROM exam_requirements"):
+            requirements[exam["program_id"]].append(exam)
 
         passing, reach = [], []
+        eligible = 0
         for r in rows:
+            counted = _match_exams(requirements[r["id"]], scores)
+            if not counted:
+                continue
+            eligible += 1
+            total = sum(counted.values()) + achievements
+            margin = total - r["passing_score"]
+            if margin < -reach_gap:
+                continue
             item = dict(r)
-            item["margin"] = total - r["passing_score"]
-            (passing if item["margin"] >= 0 else reach).append(item)
+            item.update(total=total, margin=margin, counted=counted, achievements=achievements)
+            (passing if margin >= 0 else reach).append(item)
 
-        return jsonify(
-            total=total,
-            counted=dict(russian=data["russian"], math=data["math_score"],
-                         elective=best_subject, elective_score=best_elective),
+        matches = passing + reach
+        totals = {p["total"] for p in matches}
+        result = dict(
+            total=next(iter(totals)) if len(totals) == 1 else None,
+            counted=_common_scores(matches),
             directions=_group_by_direction(passing),
             reach=_group_by_direction(reach),
             programs=passing,
-            note="Сумма включает русский язык, профильную математику, лучший предмет по выбору "
-                 "и баллы за индивидуальные достижения. Сравниваем её с проходным баллом прошлых лет "
-                 "на бюджет. Проверьте требования программы к предметам и достижениям.")
+            note="Учитываем предметы и минимальные баллы каждой программы. "
+                 "Из допустимых экзаменов на выбор берём лучший результат.")
+        if not matches:
+            if not rows:
+                result["message"] = "В базе нет данных о бюджетном приёме по выбранным фильтрам."
+            elif eligible:
+                result["message"] = f"Предметы подходят, но до проходных баллов не хватает больше {reach_gap} баллов."
+            else:
+                result["message"] = "Нет программ с подтверждёнными требованиями, которым соответствуют твои предметы и баллы."
+                if data["math_type"] == "basic":
+                    result["message"] += " Базовая математика не заменяет профильную."
+        return jsonify(result)
 
     # ---------- запуск парсера через API ----------
     @app.post("/api/admin/parse/<slug>")
@@ -291,6 +311,47 @@ def create_app(db_path: str | None = None) -> Flask:
         return send_from_directory(FRONTEND_DIR, filename)
 
     return app
+
+
+def _match_exams(requirements, scores: dict) -> dict | None:
+    """NULL — обязательный экзамен, номер группы — один из её предметов."""
+    if not requirements:
+        return None
+    counted = {}
+    choices = defaultdict(dict)
+    for exam in requirements:
+        subject = exam["subject"]
+        group = exam["choice_group"]
+        score = scores.get(subject)
+        valid = score is not None and score >= (exam["min_score"] or 0)
+        if group is None:
+            if not valid:
+                return None
+            counted[subject] = score
+        else:
+            options = choices[group]
+            if valid:
+                options[subject] = score
+    for options in choices.values():
+        if not options:
+            return None
+        best = max(options, key=options.get)
+        counted[best] = options[best]
+    return counted
+
+
+def _common_scores(matches: list[dict]) -> dict | None:
+    """Старый формат общей суммы применим только к единой тройке с математикой."""
+    if not matches:
+        return None
+    scores = matches[0]["counted"]
+    if any(p["counted"] != scores for p in matches):
+        return None
+    if len(scores) != 3 or not {"Русский язык", "Математика"} <= scores.keys():
+        return None
+    elective, = scores.keys() - {"Русский язык", "Математика"}
+    return dict(russian=scores["Русский язык"], math=scores["Математика"],
+                elective=elective, elective_score=scores[elective])
 
 
 def _group_by_direction(programs: list[dict]) -> list[dict]:

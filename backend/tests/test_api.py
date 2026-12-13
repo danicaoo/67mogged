@@ -5,6 +5,7 @@ import pytest
 import db
 from app import create_app
 from parsers.mirea import MireaParser
+from parsers.base import ExamRequirement
 
 FIXTURE = Path(__file__).parent / "fixtures" / "mirea_selection_sample.html"
 
@@ -15,7 +16,17 @@ def client(tmp_path):
     app = create_app(str(db_path))
     parser = MireaParser()
     with db.connect(db_path) as conn:
-        db.save_parsed(conn, parser.university_info(), parser.parse(html=FIXTURE.read_text(encoding="utf-8")))
+        programs = parser.parse(html=FIXTURE.read_text(encoding="utf-8"))
+        # У вымышленных программ из образца нет записей в официальном справочнике.
+        for program in programs:
+            if program.code in {"09.03.01", "11.03.02", "38.03.05"}:
+                program.exams = [
+                    ExamRequirement("Русский язык", 40),
+                    ExamRequirement("Математика", 40),
+                    ExamRequirement("Информатика и ИКТ", 46, 1),
+                    ExamRequirement("Физика", 41, 1),
+                ]
+        db.save_parsed(conn, parser.university_info(), programs)
     return app.test_client()
 
 
@@ -84,6 +95,60 @@ def test_ege_validation(client):
     assert client.post("/api/ege-results", json=three).status_code == 400
     basic = client.post("/api/recommendations", json={"russian": 70, "math_type": "basic", "math_score": 5})
     assert basic.get_json()["programs"] == []
+
+
+@pytest.mark.parametrize("changes", [
+    {"electives": {"История": 100}},
+    {"electives": {}},
+    {"electives": {"Информатика и ИКТ": 45, "Физика": 40}},
+    {"russian": 39},
+    {"math_score": 39},
+    {"math_type": "basic", "math_score": 5},
+])
+def test_wrong_or_insufficient_exams_exclude_even_reach(client, changes):
+    body = {"russian": 100, "math_score": 100, "electives": {"Физика": 100}, "achievements": 10}
+    rec = client.post("/api/recommendations?reach=300", json={**body, **changes}).get_json()
+    assert rec["programs"] == rec["directions"] == rec["reach"] == []
+
+
+def test_only_best_allowed_exam_counts(client):
+    body = {"russian": 80, "math_score": 80, "electives": {"История": 100, "Физика": 41}}
+    rec = client.post("/api/recommendations", json=body).get_json()
+    assert rec["total"] == 201
+    assert [p["code"] for p in rec["programs"]] == ["11.03.02"]
+    assert rec["reach"][0]["best_margin"] == -9
+    body["electives"] = {"Информатика и ИКТ": 65, "Физика": 80}
+    rec = client.post("/api/recommendations", json=body).get_json()
+    assert rec["total"] == 240
+    assert rec["counted"]["elective"] == "Физика"
+
+
+def test_program_specific_scores_and_unknown_requirements(client):
+    with db.connect(client.application.config["DB_PATH"]) as conn:
+        conn.execute("DELETE FROM exam_requirements WHERE program_id IN (SELECT id FROM programs WHERE code='11.03.02')")
+        conn.execute("""UPDATE exam_requirements SET subject='История'
+                        WHERE subject='Физика' AND program_id IN (SELECT id FROM programs WHERE code='38.03.05')""")
+    body = {"russian": 100, "math_score": 100, "electives": {"История": 99, "Физика": 70}}
+    rec = client.post("/api/recommendations?reach=300", json=body).get_json()
+    assert rec["total"] is None
+    assert {p["code"]: p["total"] for p in rec["programs"]} == {"09.03.01": 270, "38.03.05": 299}
+    assert all(p["code"] != "11.03.02" for d in rec["reach"] for p in d["programs"])
+
+
+def test_backfill_and_basic_math_without_profile(client):
+    with db.connect(client.application.config["DB_PATH"]) as conn:
+        conn.execute("""UPDATE programs SET code='03.03.02', name='Медицинская физика'
+                        WHERE code='38.03.05'""")
+        conn.execute("DELETE FROM exam_requirements")
+        db.init_db(conn)
+        db.init_db(conn)
+        assert conn.execute("SELECT COUNT(*) FROM exam_requirements").fetchone()[0] == 8
+    body = {"russian": 80, "math_type": "basic", "math_score": 5,
+            "electives": {"Информатика и ИКТ": 80, "Физика": 80}}
+    rec = client.post("/api/recommendations", json=body).get_json()
+    assert [p["code"] for p in rec["programs"]] == ["03.03.02"]
+    assert rec["programs"][0]["total"] == 240
+    assert "Математика" not in rec["programs"][0]["counted"]
 
 
 def test_frontend_served(client):

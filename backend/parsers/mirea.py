@@ -12,13 +12,16 @@
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
+from functools import cache
+from pathlib import Path
 
 from bs4 import BeautifulSoup, Tag
 
 from .base import (
-    CODE_RE, BaseParser, ParsedProgram, UniversityInfo,
+    CODE_RE, BaseParser, ExamRequirement, ParsedProgram, UniversityInfo,
     clean, duration_by_code, level_by_code, to_float, to_int,
 )
 
@@ -43,6 +46,26 @@ FORMS = [("очно-заочн", "Очно-заочная"), ("заочн", "З�
 
 # «Филиал в г. Ставрополе» -> «Ставрополь»
 BRANCH_CITIES = {"ставропол": "Ставрополь", "фрязин": "Фрязино"}
+
+
+@cache
+def _exam_catalog():
+    # Приказ РТУ МИРЭА № 72 от 20.01.2026, стр. 8–23, колонка для поступающих по ЕГЭ.
+    # https://stavropol.mirea.ru/images/doki/Perechen-VI-_-na-Glavnyi_.pdf
+    path = Path(__file__).with_name("mirea_exams_2026.json")
+    catalog = {}
+    for rule in json.loads(path.read_text(encoding="utf-8")):
+        exams = [ExamRequirement(subject, minimum) for subject, minimum in rule["required"].items()]
+        exams.extend(ExamRequirement(subject, minimum, 1) for subject, minimum in rule["one_of"].items())
+        for code, city, name in rule["programs"]:
+            catalog[code, city, name] = exams
+    return catalog
+
+
+def mirea_exams(code, city, name):
+    # В итогах приёма к названию программы филиала приписан город.
+    name = name.removesuffix(f" ({city})")
+    return list(_exam_catalog().get((code, city, name), ()))
 
 
 class MireaParser(BaseParser):
@@ -168,6 +191,7 @@ class MireaParser(BaseParser):
                 avg_score=to_float(cell("avg_score")),
                 paid_admitted=to_int(cell("paid_admitted")),
                 duration_years=duration_by_code(code),
+                exams=mirea_exams(code, city, name),
                 source_url=source_url,
             )
             if width and programs_row.direction:
