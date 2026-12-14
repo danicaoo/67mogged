@@ -15,6 +15,7 @@ from pathlib import Path
 from flask import Flask, abort, g, jsonify, request, send_from_directory
 
 import db
+import ai_chat
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent
 LEVELS = ("Бакалавриат", "Специалитет", "Магистратура")
@@ -284,6 +285,39 @@ def create_app(db_path: str | None = None) -> Flask:
                 if data["math_type"] == "basic":
                     result["message"] += " Базовая математика не заменяет профильную."
         return jsonify(result)
+
+    # ---------- ИИ-помощник ----------
+    @app.post("/api/chat")
+    def chat():
+        if request.content_length and request.content_length > 65536:
+            return jsonify(error="Слишком большой запрос"), 413
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify(error="Ожидается JSON-объект"), 400
+        question = body.get("message")
+        if not isinstance(question, str) or not question.strip() or len(question) > 2000:
+            return jsonify(error="Введи вопрос длиной от 1 до 2000 символов"), 400
+        try:
+            history = ai_chat.clean_history(body.get("history", []))
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        data = body.get("ege")
+        achievements = 0
+        city = ""
+        if data is not None:
+            if not isinstance(data, dict):
+                return jsonify(error="Некорректные данные ЕГЭ"), 400
+            achievements = _score(data.get("achievements", 0), 0, 10, "Индивидуальные достижения")
+            city = data.get("city", "")
+            if not isinstance(city, str) or len(city) > 100:
+                return jsonify(error="Некорректный город"), 400
+            data = _validate_ege(data)
+        try:
+            reply, allowed = ai_chat.answer(get_conn(), question.strip(), history,
+                data=data, match_exams=_match_exams, achievements=achievements, city=city)
+        except ai_chat.ModelError as exc:
+            return jsonify(error=str(exc)), 503
+        return jsonify(reply=reply, allowed=allowed)
 
     # ---------- запуск парсера через API ----------
     @app.post("/api/admin/parse/<slug>")

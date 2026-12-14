@@ -722,6 +722,24 @@ document.addEventListener('DOMContentLoaded', () => {
         message.textContent = '';
 
         bubble.textContent = text;
+        // В ответах со ссылками создаём безопасные DOM-элементы, не HTML из модели.
+        if (sender === 'assistant' && text.includes('Найденные источники (проверь первоисточник):')) {
+            const marker = 'Найденные источники (проверь первоисточник):';
+            const index = text.lastIndexOf(marker);
+            bubble.textContent = text.slice(0, index + marker.length);
+            for (const line of text.slice(index + marker.length).split('\n')) {
+                const match = line.match(/^(.*?)(https:\/\/[^\s]+)$/);
+                if (!match) { bubble.append(document.createTextNode('\n' + line)); continue; }
+                bubble.append(document.createTextNode('\n' + match[1]));
+                const link = document.createElement('a');
+                link.href = match[2];
+                link.textContent = match[2];
+                link.target = '_blank';
+                link.rel = 'noopener noreferrer';
+                link.style.overflowWrap = 'anywhere';
+                bubble.append(link);
+            }
+        }
 
         const time = document.createElement('div');
 
@@ -781,53 +799,44 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
     // ПОЛУЧЕНИЕ ОТВЕТА ОТ ИИ
-    // Пока используется демонстрационный режим.
-    // Позже здесь будет подключён настоящий API.
+    const chatHistory = [];
+
+    function getChatEge() {
+        const form = document.querySelector('#ege-form');
+        if (!form) return null;
+        const rus = form.querySelector('#rus');
+        const math = form.querySelector('#math-score');
+        const mathType = form.querySelector('#math-type').value;
+        const city = form.querySelector('#city').value;
+        const extra = Number(form.querySelector('#achievements').value || 0);
+        const valid = (field, min, max) => field && field.value !== '' &&
+            Number.isInteger(Number(field.value)) && Number(field.value) >= min && Number(field.value) <= max;
+        if (!valid(rus, 0, 100) || !valid(math, mathType === 'basic' ? 2 : 0,
+            mathType === 'basic' ? 5 : 100) || !city || !Number.isInteger(extra) || extra < 0 || extra > 10) return null;
+        const electives = {};
+        for (const check of form.querySelectorAll('[data-elective]:checked')) {
+            const score = check.closest('.subject').querySelector('.score');
+            if (!valid(score, 0, 100)) return null;
+            electives[check.nextElementSibling.textContent.trim()] = Number(score.value);
+        }
+        if (Object.keys(electives).length > 2) return null;
+        return {russian: Number(rus.value), math_type: mathType, math_score: Number(math.value),
+            electives, achievements: extra, city};
+    }
 
     async function getAgentReply(userMessage) {
-
-        // Имитация ожидания ответа
-        await new Promise(resolve => setTimeout(resolve, 900));
-
-        const question = userMessage.toLowerCase();
-
-        if (
-            question.includes('привет') ||
-            question.includes('здравствуй')
-        ) {
-            return 'Привет! 😊 Рад помочь тебе с поступлением. Расскажи, что тебя интересует?';
+        const response = await fetch('/api/chat', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({message: userMessage, history: chatHistory.slice(-12), ege: getChatEge()})
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Ошибка сервера');
+        if (data.allowed) {
+            chatHistory.push({role: 'user', content: userMessage}, {role: 'assistant', content: data.reply});
+            if (chatHistory.length > 12) chatHistory.splice(0, chatHistory.length - 12);
         }
-
-        if (
-            question.includes('егэ') ||
-            question.includes('балл')
-        ) {
-            return 'Я помогу разобраться с баллами ЕГЭ и подбором университетов. Напиши, какие предметы ты сдаёшь и сколько баллов набрал(а).';
-        }
-
-        if (
-            question.includes('университет') ||
-            question.includes('вуз')
-        ) {
-            return 'Давай подберём университет! В каком городе ты хочешь учиться и какое направление тебя интересует?';
-        }
-
-        if (
-            question.includes('поступ') ||
-            question.includes('приём')
-        ) {
-            return 'Я помогу разобраться с поступлением. Можем обсудить проходные баллы, бюджетные места, сроки подачи документов и правила приёма.';
-        }
-
-        if (
-            question.includes('специальност') ||
-            question.includes('направлен')
-        ) {
-            return 'Расскажи, какие предметы тебе нравятся и чем ты хотел(а) бы заниматься в будущем. Я помогу определиться с направлением обучения.';
-        }
-
-        return 'Спасибо за вопрос! Сейчас я работаю в демонстрационном режиме. После подключения ИИ-модели смогу анализировать твои вопросы и давать полноценные персональные ответы.';
-
+        return data.reply;
     }
 
 
@@ -840,7 +849,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const userMessage = chatInput.value.trim();
 
         // Не отправляем пустое сообщение
-        if (!userMessage) {
+        if (!userMessage || sendButton.disabled) {
             return;
         }
 
@@ -873,7 +882,7 @@ document.addEventListener('DOMContentLoaded', () => {
             hideTyping();
 
             addMessage(
-                'Не удалось получить ответ. Попробуй ещё раз.',
+                error.message || 'Не удалось получить ответ. Попробуй ещё раз.',
                 'assistant'
             );
 
