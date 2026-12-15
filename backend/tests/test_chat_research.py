@@ -74,7 +74,9 @@ def test_search_error_fails_without_inventing_sources():
 
 def test_local_knowledge_retrieval():
     assert any('4 года' in d['facts'] for d in retrieve('Чем отличается бакалавриат от специалитета'))
-    assert any('index.html' in d['facts'] for d in retrieve('Как пользоваться сайтом?'))
+    docs = retrieve('Как пользоваться сайтом?')
+    assert any('Главная' in d['facts'] for d in docs)
+    assert all('.html' not in d['facts'] for d in docs)
 
 
 def test_only_server_found_url_is_returned():
