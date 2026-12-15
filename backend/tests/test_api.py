@@ -56,6 +56,21 @@ def test_programs_filters(client):
     assert detail["history"][0]["year"] == 2025
 
 
+@pytest.mark.parametrize("endpoint,variants,identifier", [
+    ("/api/programs", ("безопасность", "Безопасность", "БЕЗОПАСНОСТЬ"), "id"),
+    ("/api/universities/mirea/programs", ("безопасность", "Безопасность", "БЕЗОПАСНОСТЬ"), "id"),
+    ("/api/universities", ("мирэа", "Мирэа", "МИРЭА"), "slug"),
+])
+def test_cyrillic_search_ignores_case(client, endpoint, variants, identifier):
+    results = []
+    for query in variants:
+        response = client.get(endpoint, query_string={"q": query})
+        assert response.status_code == 200
+        results.append([item[identifier] for item in response.get_json()])
+    assert results[0]
+    assert results[0] == results[1] == results[2]
+
+
 def test_reparse_is_idempotent(client, tmp_path):
     parser = MireaParser()
     with db.connect(tmp_path / "test.db") as conn:

@@ -94,8 +94,8 @@ def create_app(db_path: str | None = None) -> Flask:
                  FROM universities u WHERE 1 = 1"""
         params: list = []
         if q:
-            sql += " AND (u.name LIKE ? OR u.short_name LIKE ? OR u.slug LIKE ?)"
-            params += [f"%{q}%"] * 3
+            sql += " AND (casefold(u.name) LIKE ? OR casefold(u.short_name) LIKE ? OR casefold(u.slug) LIKE ?)"
+            params += [f"%{q.casefold()}%"] * 3
         if city and city != "Все города":
             sql += " AND u.city = ?"
             params.append(city)
@@ -139,8 +139,8 @@ def create_app(db_path: str | None = None) -> Flask:
         if slug:
             sql += " AND u.slug = ?"; params.append(slug)
         if a.get("q"):
-            sql += " AND (p.name LIKE ? OR p.direction LIKE ? OR p.code LIKE ?)"
-            params += [f"%{a['q']}%"] * 3
+            sql += " AND (casefold(p.name) LIKE ? OR casefold(p.direction) LIKE ? OR casefold(p.code) LIKE ?)"
+            params += [f"%{a['q'].casefold()}%"] * 3
         if a.get("code"):
             sql += " AND p.code = ?"; params.append(a["code"])
         for key, col in (("level", "p.level"), ("form", "p.form"), ("city", "p.city")):

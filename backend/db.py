@@ -23,6 +23,9 @@ def connect(db_path: str | Path | None = None) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
+    # Встроенный LIKE в SQLite не сводит регистр кириллицы.
+    conn.create_function("casefold", 1, lambda text: text.casefold() if text is not None else None,
+                         deterministic=True)
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
 
